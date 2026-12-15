@@ -1,0 +1,121 @@
+# Jenkins Server Installation & Initial Configuration (Ubuntu Container / SysVinit)
+
+## Overview
+Deployed and configured a standalone **Jenkins Automation Server (`2.580.3`)** on an Ubuntu 24.04 (`noble`) server (`jenkins.stratos.xfusioncorp.com`) for **xFusionCorp Industries** to initiate CI/CD pipeline operations. Because the target host runs in a container environment without `systemd`, service lifecycle management was executed via SysVinit (`service` / `/etc/init.d/jenkins`) using **OpenJDK 21**.
+
+---
+
+## Architecture & Environment Specifications
+
+| Component | Specification / Value |
+| :--- | :--- |
+| **Target Host** | `jenkins` (`jenkins.stratos.xfusioncorp.com`) |
+| **Access Method** | SSH from `jumphost` (`root@jenkins`) |
+| **Operating System** | Ubuntu 24.04 LTS (`noble`) — non-`systemd` container |
+| **Init System** | SysVinit (`/etc/init.d/jenkins` via `service`) |
+| **Java Runtime** | OpenJDK `21.0.13.1` (`openjdk-21-jre`) |
+| **Jenkins Version** | `2.580.3` (Official `debian-stable` APT repository) |
+| **Admin Username** | `theadmin` |
+| **Admin Full Name** | `Ravi` |
+| **Admin Email** | `ravi@jenkins.stratos.xfusioncorp.com` |
+
+---
+
+## Step-by-Step Implementation & Execution Previews
+
+### 1. Access Target Server
+Connected from the jump host (`thor@jumphost`) to the `jenkins` node as `root`:
+
+```bash
+ssh root@jenkins
+2. Install Java 21 Runtime & Repository Dependencies
+Updated the local APT package index and installed openjdk-21-jre, curl, and ca-certificates:
+
+Bash
+apt update && apt install -y openjdk-21-jre curl ca-certificates
+Verification Preview (java -version):
+
+Plaintext
+root@jenkins ~ ➜  java -version
+openjdk version "21.0.13.1" 2026-11-17
+OpenJDK Runtime Environment (build 21.0.13.1+2-1-24.04.1-Ubuntu)
+OpenJDK 64-Bit Server VM (build 21.0.13.1+2-1-24.04.1-Ubuntu, mixed mode, sharing)
+3. Configure Official Jenkins APT Repository & Install Jenkins
+Imported the official 2026 Jenkins GPG signing key into /usr/share/keyrings/jenkins-keyring.asc, added the debian-stable repository source list, and installed Jenkins via apt:
+
+Bash
+curl -fsSL [https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key](https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key) | tee /usr/share/keyrings/jenkins-keyring.asc > /dev/null
+
+echo "deb [signed-by=/usr/share/keyrings/jenkins-keyring.asc] [https://pkg.jenkins.io/debian-stable](https://pkg.jenkins.io/debian-stable) binary/" | tee /etc/apt/sources.list.d/jenkins.list > /dev/null
+
+apt update && apt install -y jenkins
+Installation Preview:
+
+Plaintext
+Get:1 [https://pkg.jenkins.io/debian-stable](https://pkg.jenkins.io/debian-stable) binary/ jenkins 2.580.3 [53.8 MB]
+Fetched 53.8 MB in 5s (11.0 MB/s)
+Selecting previously unselected package jenkins.
+Preparing to unpack .../jenkins_2.580.3_all.deb ...
+Unpacking jenkins (2.580.3) ...
+Setting up jenkins (2.580.3) ...
+invoke-rc.d: could not determine current runlevel
+invoke-rc.d: policy-rc.d denied execution of start.
+Created symlink /etc/systemd/system/multi-user.target.wants/jenkins.service → /usr/lib/systemd/system/jenkins.service.
+4. Start & Verify Jenkins Service (SysVinit)
+Because policy-rc.d prevents automatic service startup during apt install in non-systemd environments, Jenkins was started manually using the service utility:
+
+Bash
+service jenkins start
+service jenkins status
+Service Execution & Status Preview:
+
+Plaintext
+root@jenkins ~ ✖ service jenkins start
+ * Starting Jenkins Automation Server jenkins                                        Setting up max open files limit to 8192
+                                                                              [ OK ]
+
+root@jenkins ~ ➜  service jenkins status
+ * jenkins is running
+5. Retrieve Initial Admin Password & Configure Web UI
+Extracted the auto-generated unlock secret from /var/lib/jenkins/secrets/initialAdminPassword:
+
+Bash
+cat /var/lib/jenkins/secrets/initialAdminPassword
+Secret Retrieval Preview:
+
+Plaintext
+root@jenkins ~ ➜  cat /var/lib/jenkins/secrets/initialAdminPassword
+85cecd0d1ce34e18a89cc511c131d973
+Web UI Setup Steps Completed:
+
+Accessed the Jenkins Web UI via the lab's Jenkins portal button.
+
+Unlocked the instance using the retrieved initial administrator password (85cecd0d1ce34e18a89cc511c131d973).
+
+Selected Install suggested plugins and waited for core plugin initialization.
+
+Created the first administrator account with the required specifications:
+
+Username: theadmin
+
+Password: Adm!n321
+
+Full name: Ravi
+
+E-mail address: ravi@jenkins.stratos.xfusioncorp.com
+
+Confirmed the default Jenkins instance URL and completed setup (Start using Jenkins).
+
+Troubleshooting & Operational Notes
+Container Init Behavior (policy-rc.d): During apt install -y jenkins, invoke-rc.d reported policy-rc.d denied execution of start. This is standard behavior in Docker/containerized Ubuntu environments lacking systemd. Starting the daemon explicitly via service jenkins start invokes /etc/init.d/jenkins and sets ulimit -n 8192 cleanly.
+
+Log Inspection Path: If startup timeouts or port binding errors occur on port 8080, inspect /var/log/jenkins/jenkins.log and verify running processes with ps aux | grep jenkins or ss -tulpn | grep 8080.
+
+Final Verification Checklist
+[x] Java 21.0.13.1 installed and active on jenkins host.
+
+[x] Jenkins 2.580.3 installed exclusively via apt from the signed pkg.jenkins.io repository.
+
+[x] Jenkins service started via service jenkins start and verified active via service jenkins status.
+
+[x] Admin account theadmin (Ravi / ravi@jenkins.stratos.xfusioncorp.com) provisioned and verified in the Jenkins UI.
