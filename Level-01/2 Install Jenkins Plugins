@@ -1,0 +1,106 @@
+# Jenkins Plugin Installation & Lifecycle Management: Git & GitLab Integration
+
+## Task Overview
+The Nautilus DevOps team provisioned a new Jenkins server to orchestrate CI/CD pipelines. Before configuring build jobs, foundational source-control plugins (**Git** and **GitLab**) must be installed, deployed, and verified across a clean service restart.
+
+### Objectives
+1. Authenticate to the Jenkins server (`jenkins` / `10.244.73.185`) and access the Jenkins administrative API/UI (`admin` / `Adm!n321`).
+2. Refresh the Jenkins Update Center metadata to resolve current plugin archives and transitive dependencies.
+3. Install the **Git** (`git`) and **GitLab** (`gitlab-plugin`) plugins.
+4. Perform a safe restart of the Jenkins controller so both plugins initialize cleanly.
+5. Verify via Jenkins CLI and the Web UI **Installed plugins** inventory that both plugins and their dependencies are active and healthy.
+
+---
+
+## Infrastructure & Access Details
+
+| Component / Parameter | Value / Details |
+| :--- | :--- |
+| **Jump Host** | `thor@jumphost` |
+| **Jenkins Hostname** | `jenkins` |
+| **Jenkins Dynamic IP** | `10.244.73.185` |
+| **OS Environment** | Ubuntu 24.04.4 LTS (`GNU/Linux 6.8.0-90-generic x86_64`) |
+| **SSH Credentials** | User: `jenkins` / Password: `j@rv!s` |
+| **Jenkins Web UI URL** | `http://localhost:8080/` (Accessible via lab top bar **Jenkins** button) |
+| **Jenkins Admin Credentials** | User: `admin` / Password: `Adm!n321` |
+| **Required Plugins** | `git`, `gitlab-plugin` |
+
+---
+
+## Step-by-Step CLI Implementation
+
+### Step 1: Connect to the Jenkins Server from Jump Host
+Establish an SSH session from `jumphost` to the `jenkins` server using the `jenkins` service account (`j@rv!s`):
+
+```bash
+ssh jenkins@jenkins
+Step 2: Download jenkins-cli.jar, Refresh Update Center, Install Plugins & Trigger Safe Restart
+Download the local Jenkins CLI client JAR, invoke the Jenkins Groovy script engine to refresh Update Center site metadata, deploy git and gitlab-plugin (along with required transitive dependencies), and execute a safe-restart:
+
+Bash
+wget -q http://localhost:8080/jnlpJars/jenkins-cli.jar -O /tmp/jenkins-cli.jar
+
+java -jar /tmp/jenkins-cli.jar -s http://localhost:8080/ -auth 'admin:Adm!n321' groovy = << 'EOF'
+import jenkins.model.Jenkins
+Jenkins.instance.updateCenter.updateAllSites()
+Thread.sleep(5000)
+['git', 'gitlab-plugin'].each { name ->
+  def plugin = Jenkins.instance.updateCenter.getPlugin(name)
+  if (plugin) {
+    println "Installing: " + plugin.name
+    plugin.deploy(true).get()
+  }
+}
+EOF
+
+java -jar /tmp/jenkins-cli.jar -s http://localhost:8080/ -auth 'admin:Adm!n321' safe-restart
+Note: Single quotes around 'admin:Adm!n321' are mandatory in Bash to prevent history expansion on the ! character (-bash: !n321: event not found).
+
+Step 3: Verify Installed Plugins After Restart
+Wait approximately 30–45 seconds for Jenkins to complete its restart cycle and rebind to port 8080, then query the active plugin registry via list-plugins:
+
+Bash
+java -jar /tmp/jenkins-cli.jar -s http://localhost:8080/ -auth 'admin:Adm!n321' list-plugins | grep -iE "^git\b|^gitlab-plugin\b"
+Terminal Execution Previews
+1. SSH Login, Plugin Installation & Restart Execution
+Plaintext
+thor@jumphost ~$ ssh jenkins@jenkins
+The authenticity of host 'jenkins (10.244.73.185)' can't be established.
+ED25519 key fingerprint is SHA256:tyX2fFBjS0A5pNlRaih+266sGG9JD0LpsFdIAX9iMzA.
+This key is not known by any other names.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Warning: Permanently added 'jenkins' (ED25519) to the list of known hosts.
+jenkins@jenkins's password: 
+Welcome to Ubuntu 24.04.4 LTS (GNU/Linux 6.8.0-90-generic x86_64)
+
+jenkins@jenkins:~$ wget -q http://localhost:8080/jnlpJars/jenkins-cli.jar -O /tmp/jenkins-cli.jar
+
+jenkins@jenkins:~$ java -jar /tmp/jenkins-cli.jar -s http://localhost:8080/ -auth 'admin:Adm!n321' groovy = << 'EOF'
+import jenkins.model.Jenkins
+Jenkins.instance.updateCenter.updateAllSites()
+Thread.sleep(5000)
+['git', 'gitlab-plugin'].each { name ->
+  def plugin = Jenkins.instance.updateCenter.getPlugin(name)
+  if (plugin) {
+    println "Installing: " + plugin.name
+    plugin.deploy(true).get()
+  }
+}
+EOF
+
+jenkins@jenkins:~$ java -jar /tmp/jenkins-cli.jar -s http://localhost:8080/ -auth 'admin:Adm!n321' safe-restart
+Installing: git
+Installing: gitlab-plugin
+2. Post-Restart CLI Plugin Verification
+Plaintext
+jenkins@jenkins:~$ java -jar /tmp/jenkins-cli.jar -s http://localhost:8080/ -auth 'admin:Adm!n321' list-plugins | grep -iE "^git\b|^gitlab-plugin\b"
+git-client                         Git client plugin                           6.7.3
+git                                Git plugin                                  5.11.1
+gitlab-plugin                      GitLab Plugin                               1.9.13
+Web UI Verification Summary
+After Jenkins finished restarting and returned to the login screen, signing in as admin and inspecting Manage Jenkins > Plugins > Installed plugins confirmed the following plugins are active and enabled:
+
+Plugin Name	Plugin ID	Installed Version	Status	Health Score
+Git plugin	git	5.11.1	Enabled	100
+Git client plugin	git-client	6.7.3	Enabled	100
+GitLab Plugin	gitlab-plugin	1.9.13	Enabled	100
