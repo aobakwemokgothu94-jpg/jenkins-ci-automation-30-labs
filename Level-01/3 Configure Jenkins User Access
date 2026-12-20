@@ -1,0 +1,153 @@
+# Jenkins User Access & Project-based Matrix Authorization
+
+## Objective
+Configure role-based access control (RBAC) on a newly provisioned Jenkins server for the Nautilus CI/CD pipeline using the **Project-based Matrix Authorization Strategy** plugin.
+
+### Task Requirements
+1. Log in to Jenkins as `admin` (`Adm!n321`).
+2. Create a local Jenkins user named `mark` (password: `8FmzjvFU6S`, full name: `Mark`).
+3. Enable **Project-based Matrix Authorization Strategy** and assign **Overall Read** permission to `mark`.
+4. Remove all permissions for **Anonymous** users while ensuring `admin` retains **Overall Administer**.
+5. On the existing job (`Helloworld`), grant `mark` **only Job Read** permission (excluding Agent, Build, Configure, SCM, Workspace, etc.).
+
+---
+
+## Infrastructure Overview
+| Component | Hostname | SSH User | Role |
+| :--- | :--- | :--- | :--- |
+| Jump Host | `jump-host` | `thor` | Secure access to Stork DC |
+| Jenkins Server | `jenkins` | `jenkins` | Runs Jenkins CI/CD (`http://localhost:8080`) |
+
+---
+
+## Implementation (CLI & Groovy Automation)
+
+Instead of manual UI clicking, the entire configuration was automated using the **Jenkins CLI** and a **Groovy** script.
+
+### 1. Connect to Jenkins Server & Download CLI
+```bash
+ssh jenkins@jenkins
+curl -sO http://localhost:8080/jnlpJars/jenkins-cli.jar
+java -jar jenkins-cli.jar -s http://localhost:8080/ -auth 'admin:Adm!n321' who-am-i
+```
+*(Note: Single quotes around `'admin:Adm!n321'` prevent Bash history expansion on `!`.)*
+
+### 2. Install Matrix Authorization Plugin & Restart
+```bash
+java -jar jenkins-cli.jar -s http://localhost:8080/ -auth 'admin:Adm!n321' install-plugin matrix-auth -restart
+until curl -sf http://localhost:8080/login > /dev/null; do sleep 3; done && echo "Jenkins is back up!"
+```
+
+### 3. Configure User, Global Matrix Auth & Job Permissions
+```bash
+cat << 'EOF' > configure_jenkins.groovy
+import jenkins.model.*
+import hudson.security.*
+import hudson.model.*
+
+def instance = Jenkins.getInstance()
+
+// 1. Create user 'mark' with password and full name 'Mark'
+def securityRealm = instance.getSecurityRealm()
+if (!(securityRealm instanceof HudsonPrivateSecurityRealm)) {
+    securityRealm = new HudsonPrivateSecurityRealm(false)
+    instance.setSecurityRealm(securityRealm)
+}
+
+def existingUser = User.getById('mark', false)
+if (existingUser == null) {
+    def user = securityRealm.createAccount('mark', '8FmzjvFU6S')
+    user.setFullName('Mark')
+    user.save()
+    println "Created user: mark (Mark)"
+} else {
+    existingUser.setFullName('Mark')
+    existingUser.save()
+    println "Updated existing user: mark"
+}
+
+// 2. Set Project-based Matrix Authorization Strategy
+def strategy = new ProjectMatrixAuthorizationStrategy()
+strategy.add(Jenkins.ADMINISTER, "admin")
+strategy.add(Jenkins.READ, "mark")
+// Anonymous gets NO permissions
+instance.setAuthorizationStrategy(strategy)
+instance.save()
+println "Configured Project-based Matrix Authorization Strategy."
+
+// 3. Grant 'mark' ONLY Read permission on all existing jobs
+instance.getAllItems(Job.class).each { job ->
+    def prop = job.getProperty(AuthorizationMatrixProperty.class)
+    if (prop == null) {
+        Map<Permission, Set<String>> perms = new HashMap<>()
+        Set<String> users = new HashSet<>()
+        users.add('mark')
+        perms.put(Item.READ, users)
+        job.addProperty(new AuthorizationMatrixProperty(perms))
+    } else {
+        prop.add(Item.READ, 'mark')
+    }
+    job.save()
+    println "Granted Item.READ to 'mark' on job: ${job.name}"
+}
+
+println "ALL DONE!"
+EOF
+
+java -jar jenkins-cli.jar -s http://localhost:8080/ -auth 'admin:Adm!n321' groovy = < configure_jenkins.groovy
+```
+
+---
+
+## Terminal Execution Preview
+
+```text
+jenkins@jenkins:~$ java -jar jenkins-cli.jar -s http://localhost:8080/ -auth 'admin:Adm!n321' who-am-i
+Authenticated as: admin
+Authorities:
+  authenticated
+
+jenkins@jenkins:~$ java -jar jenkins-cli.jar -s http://localhost:8080/ -auth 'admin:Adm!n321' install-plugin matrix-auth -restart
+Installing matrix-auth from update center
+
+jenkins@jenkins:~$ until curl -sf http://localhost:8080/login > /dev/null; do sleep 3; done && echo "Jenkins is back up!"
+Jenkins is back up!
+
+jenkins@jenkins:~$ java -jar jenkins-cli.jar -s http://localhost:8080/ -auth 'admin:Adm!n321' groovy = < configure_jenkins.groovy
+Created user: mark (Mark)
+Configured Project-based Matrix Authorization Strategy.
+Granted Item.READ to 'mark' on job: Helloworld
+ALL DONE!
+```
+
+---
+
+## Verification
+
+### Commands Run
+```bash
+java -jar jenkins-cli.jar -s http://localhost:8080/ -auth 'mark:8FmzjvFU6S' who-am-i
+java -jar jenkins-cli.jar -s http://localhost:8080/ -auth 'mark:8FmzjvFU6S' list-jobs
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8080/api/json
+```
+
+### Verification Output
+```text
+Authenticated as: mark
+Authorities:
+  authenticated
+Helloworld
+403
+```
+
+| Check | Expected | Result |
+| :--- | :--- | :--- |
+| `mark` authentication | `Authenticated as: mark` | Pass |
+| `mark` job visibility | Lists `Helloworld` | Pass |
+| Anonymous API access | HTTP `403` Forbidden | Pass |
+
+---
+
+## Troubleshooting Note
+* **Issue:** Running `-auth admin:Adm!n321` unquoted triggered `-bash: !n321: event not found`.
+* **Fix:** Wrapped credentials in single quotes (`-auth 'admin:Adm!n321'`) to disable Bash history expansion.
