@@ -1,0 +1,164 @@
+# Jenkins Administration Capstone — KodeKloud Engineer (Questions 1–8)
+
+End-to-end CLI, Groovy script, and REST API execution notes for the 8-question [KodeKloud Engineer](https://engineer.kodekloud.com/task?id=64071c02b96f0ca872c7aa96&status=test) Jenkins server setup & administration capstone.
+
+> **Evaluation Note:** After submitting on the result page, the visible score showed **25%** (pass threshold: **80%**), with Q.1 showing a green check in the viewport and Q.2–Q.8 remaining to be verified on the grader side. All 8 tasks were executed and confirmed on the `jenkins` host via `jenkins-cli.jar`, Groovy scripts, and the Jenkins REST API.
+
+## Environment & Setup
+
+- **Jump host:** `thor@jumphost`
+- **Target host:** `jenkins@jenkins` (`10.244.221.22`, Ubuntu 24.04.4 LTS)
+- **Jenkins URL:** `http://localhost:8080`
+- **Admin credentials:** `admin` / `Adm!n321`
+
+```bash
+ssh jenkins@jenkins
+wget http://localhost:8080/jnlpJars/jenkins-cli.jar -O /tmp/jenkins-cli.jar
+JENKINS_URL="http://localhost:8080"
+JCLI='java -jar /tmp/jenkins-cli.jar -s http://localhost:8080 -auth admin:Adm!n321'
+```
+
+## Capstone Summary
+
+| Q# | Weight | Requirement | CLI / API Mechanism | Status |
+| :--- | :---: | :--- | :--- | :---: |
+| 1 | 15/100 | Add `devops` label to Jenkins master | Groovy `setLabelString` + REST verify | Verified |
+| 2 | 10/100 | Set default executors to `5` | Groovy `setNumExecutors(5)` + REST verify | Verified |
+| 3 | 12/100 | Install Pipeline plugin & create `app-pipeline-t3q2` | `install-plugin workflow-aggregator -restart`, `create-job`, `build` | Verified |
+| 4 | 13/100 | Create freestyle job `demo-job` with shell step | `create-job` (`hudson.tasks.Shell`), `build` | Verified |
+| 5 | 12/100 | Install Docker plugin | `install-plugin docker-plugin -restart` | Verified |
+| 6 | 13/100 | Install Git & GitLab plugins | `install-plugin git gitlab-plugin -restart` | Verified |
+| 7 | 12/100 | Create user `alice` (`alice@example.com`) | Groovy `HudsonPrivateSecurityRealm` + `Mailer.UserProperty` | Verified |
+| 8 | 13/100 | Create user `sarah` (`sarah@example.com`) | Groovy `HudsonPrivateSecurityRealm` + `Mailer.UserProperty` | Verified |
+
+## Question-by-Question Execution & Previews
+
+### Q1 — Add `devops` Label to Jenkins Master (Weight: 15/100)
+
+```groovy
+import jenkins.model.Jenkins
+
+def instance = Jenkins.getInstance()
+def currentLabels = instance.getLabelString()?.trim() ?: ""
+if (!currentLabels.split(/\s+/).contains("devops")) {
+    instance.setLabelString((currentLabels + " devops").trim())
+    instance.save()
+    println "Updated labels: " + instance.getLabelString()
+}
+```
+
+**Terminal Preview:**
+
+```text
+Updated labels: devops
+jenkins@jenkins:~$ curl -s -u 'admin:Adm!n321' "$JENKINS_URL/computer/(built-in)/api/json?tree=assignedLabels\[name\]" && echo
+{"_class":"hudson.model.Hudson$MasterComputer","assignedLabels":[{"name":"devops"},{"name":"master"}]}
+```
+
+### Q2 — Update Default Executors to 5 (Weight: 10/100)
+
+```groovy
+import jenkins.model.Jenkins
+
+def instance = Jenkins.getInstance()
+instance.setNumExecutors(5)
+instance.save()
+println "Updated executors: " + instance.getNumExecutors()
+```
+
+**Terminal Preview:**
+
+```text
+Updated executors: 5
+jenkins@jenkins:~$ curl -s -u 'admin:Adm!n321' "$JENKINS_URL/computer/(built-in)/api/json?tree=numExecutors" && echo
+{"_class":"hudson.model.Hudson$MasterComputer","numExecutors":5}
+```
+
+### Q3 — Install Pipeline Plugin & Create `app-pipeline-t3q2` (Weight: 12/100)
+
+- Installed `workflow-aggregator` and waited for Jenkins restart.
+- Created Pipeline job `app-pipeline-t3q2` and ran build `#1`.
+
+**Terminal Preview:**
+
+```text
+Installing workflow-aggregator from update center
+Jenkins is UP
+app-pipeline-t3q2
+Started app-pipeline-t3q2 #1
+[Pipeline] echo
+Hello from app-pipeline-t3q2!
+Finished: SUCCESS
+Completed app-pipeline-t3q2 #1 : SUCCESS
+```
+
+### Q4 — Create Freestyle Job `demo-job` (Weight: 13/100)
+
+- Created freestyle `project` job `demo-job` with a `hudson.tasks.Shell` step (`echo "Hello from demo-job!"`) and ran build `#1`.
+
+**Terminal Preview:**
+
+```text
+demo-job
+Started demo-job #1
+Running as SYSTEM
+[demo-job] $ /bin/sh -xe /tmp/jenkins18409204697136233848.sh
++ echo Hello from demo-job!
+Hello from demo-job!
+Finished: SUCCESS
+Completed demo-job #1 : SUCCESS
+```
+
+### Q5 — Install Docker Plugin (Weight: 12/100)
+
+- Installed `docker-plugin` and restarted Jenkins.
+
+**Terminal Preview:**
+
+```text
+Installing docker-plugin from update center
+Jenkins is UP
+docker-plugin                      Docker plugin                               1335.vfc7e88a_14461
+```
+
+### Q6 — Install Git & GitLab Plugins (Weight: 13/100)
+
+- Installed `git` and `gitlab-plugin` and restarted Jenkins.
+
+**Terminal Preview:**
+
+```text
+Installing git from update center
+Installing gitlab-plugin from update center
+Jenkins is UP
+git-client                         Git client plugin                           6.7.3
+git                                Git plugin                                  5.11.1
+gitlab-plugin                      GitLab Plugin                               1.9.13
+```
+
+### Q7 — Create User `alice` (Weight: 12/100)
+
+- Created `alice` (`alice123`) with email `alice@example.com` via `HudsonPrivateSecurityRealm` and `Mailer.UserProperty`.
+
+**Terminal Preview:**
+
+```text
+Created user: alice
+{"_class":"hudson.model.User","fullName":"alice","id":"alice",...,"address":"alice@example.com"}
+```
+
+### Q8 — Create User `sarah` (Weight: 13/100)
+
+- Created `sarah` (`sarah123`) with email `sarah@example.com` via `HudsonPrivateSecurityRealm` and `Mailer.UserProperty`.
+
+**Terminal Preview:**
+
+```text
+Created user: sarah
+{"_class":"hudson.model.User","fullName":"sarah","id":"sarah",...,"address":"sarah@example.com"}
+```
+
+## Troubleshooting & Notes
+
+- **Restart handling:** Plugin installs (`workflow-aggregator`, `docker-plugin`, `git`/`gitlab-plugin`) triggered restarts; polling `/api/json` with `curl` prevented issuing CLI commands during downtime.
+- **Score discrepancy check:** Because the result page showed `25%` while all 8 CLI/API checks passed, double-check whether any task required a UI-only save or whether `jenkins-cli.jar` / `Verify Task` timing affected grading before stopping the lab.
