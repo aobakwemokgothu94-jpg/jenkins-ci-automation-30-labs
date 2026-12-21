@@ -1,0 +1,111 @@
+# Jenkins Parameterized Package Installation (CLI Automation)
+
+## Objective
+Automate package installation on the **Nautilus Storage Server (`ststor01`)** under Stratos Datacenter using a parameterized Jenkins job created and executed via the Jenkins CLI:
+1. Create a new Jenkins freestyle job named `install-packages`.
+2. Add a string parameter named `PACKAGE`.
+3. Configure the build step to install the value of `$PACKAGE` on `ststor01` via SSH and `sudo yum install -y`.
+4. Trigger a build with `PACKAGE=vim-enhanced` and verify the package is installed on the target host.
+
+---
+
+## Infrastructure Details
+
+| Component | Hostname | User | Notes |
+| --- | --- | --- | --- |
+| Jump Host | `jump-host` | `thor` | Entry point to Stratos DC |
+| Jenkins Server | `jenkins` | `jenkins` | Hosts Jenkins UI & CLI on port `8080` |
+| Storage Server | `ststor01` | `natasha` | Target host for package installation (`yum`/RHEL 9) |
+| Jenkins Admin | `http://localhost:8080` | `admin` | Used for CLI authentication |
+
+---
+
+## Step-by-Step Implementation (Terminal / Jenkins CLI)
+
+### 1. SSH into the Jenkins Server & Download `jenkins-cli.jar`
+```bash
+ssh jenkins@jenkins
+wget http://localhost:8080/jnlpJars/jenkins-cli.jar -O /tmp/jenkins-cli.jar
+JENKINS_URL="http://localhost:8080"
+JCLI='java -jar /tmp/jenkins-cli.jar -s http://localhost:8080 -auth admin:Adm!n321'
+2. Verify sshpass Availability
+Ensure sshpass is installed on the Jenkins server for non-interactive SSH execution:
+
+Bash
+which sshpass || (sudo apt-get update && sudo apt-get install -y sshpass)
+3. Create the install-packages Job via XML Heredoc
+Bash
+cat << 'EOF' | $JCLI create-job install-packages
+<?xml version='1.1' encoding='UTF-8'?>
+<project>
+  <description>Install specified package on Stratos Storage Server (ststor01)</description>
+  <keepDependencies>false</keepDependencies>
+  <properties>
+    <hudson.model.ParametersDefinitionProperty>
+      <parameterDefinitions>
+        <hudson.model.StringParameterDefinition>
+          <name>PACKAGE</name>
+          <description>Package name to install on ststor01</description>
+          <defaultValue>vim-enhanced</defaultValue>
+          <trim>true</trim>
+        </hudson.model.StringParameterDefinition>
+      </parameterDefinitions>
+    </hudson.model.ParametersDefinitionProperty>
+  </properties>
+  <scm class="hudson.scm.NullSCM"/>
+  <canRoam>true</canRoam>
+  <disabled>false</disabled>
+  <blockBuildWhenDownstreamBuilding>false</blockBuildWhenDownstreamBuilding>
+  <blockBuildWhenUpstreamBuilding>false</blockBuildWhenUpstreamBuilding>
+  <triggers/>
+  <concurrentBuild>false</concurrentBuild>
+  <builders>
+    <hudson.tasks.Shell>
+      <command>set -e
+echo "Installing package: $PACKAGE on ststor01"
+sshpass -p 'Bl@kW' ssh -o StrictHostKeyChecking=no natasha@ststor01 "echo 'Bl@kW' | sudo -S yum install -y $PACKAGE"
+</command>
+    </hudson.tasks.Shell>
+  </builders>
+  <publishers/>
+  <buildWrappers/>
+</project>
+EOF
+4. Build the Job & Stream Output
+Bash
+$JCLI build install-packages -p PACKAGE=vim-enhanced -s -v
+5. Verify Package Installation on ststor01
+Bash
+sshpass -p 'Bl@kW' ssh -o StrictHostKeyChecking=no natasha@ststor01 "rpm -q vim-enhanced"
+Terminal Execution Preview
+Plaintext
+jenkins@jenkins:~$ which sshpass \vert{}\vert{} (sudo apt-get update && sudo apt-get install -y sshpass) /usr/bin/sshpass  jenkins@jenkins:~$ $JCLI build install-packages -p PACKAGE=vim-enhanced -s -v
+Started install-packages #1
+Started from command line by admin
+Running as SYSTEM
+Building in workspace /var/lib/jenkins/workspace/install-packages
+[install-packages] $ /bin/sh -xe /tmp/jenkins17272074112936010666.sh
++ set -e
++ echo Installing package: vim-enhanced on ststor01
+Installing package: vim-enhanced on ststor01
++ sshpass -p Bl@kW ssh -o StrictHostKeyChecking=no natasha@ststor01 echo 'Bl@kW' | sudo -S yum install -y vim-enhanced
+Warning: Permanently added 'ststor01' (ED25519) to the list of known hosts.
+...
+Installed:
+  gpm-libs-1.20.7-29.el9.x86_64         vim-common-2:8.2.2637-44.el9.x86_64
+  vim-enhanced-2:8.2.2637-44.el9.x86_64 vim-filesystem-2:8.2.2637-44.el9.noarch
+
+Complete!
+Finished: SUCCESS
+Completed install-packages #1 : SUCCESS
+
+jenkins@jenkins:~$ sshpass -p 'Bl@kW' ssh -o StrictHostKeyChecking=no natasha@ststor01 "rpm -q vim-enhanced"
+vim-enhanced-8.2.2637-44.el9.x86_64
+Verification Checklist
+[x] Job install-packages created with string parameter PACKAGE
+
+[x] Build step installs $PACKAGE remotely on ststor01 using yum install -y
+
+[x] Build #1 triggered with PACKAGE=vim-enhanced completed with SUCCESS
+
+[x] rpm -q vim-enhanced on ststor01 returned vim-enhanced-8.2.2637-44.el9.x86_64
