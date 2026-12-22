@@ -1,0 +1,118 @@
+## Task Requirements
+
+1. Create a Jenkins job named `nautilus-test-job`.
+2. Configure the job to execute the bash command: `echo "hello world!!"`.
+3. Create a global view of type **List View** named `nautilus-crons` listing both `nautilus-test-job` and the existing `nautilus-cron-job`.
+4. Schedule `nautilus-test-job` to build periodically every minute (`* * * * *`).
+5. Verify that `nautilus-test-job` builds successfully.
+
+---
+
+## Environment Details
+
+| Parameter | Value |
+| :--- | :--- |
+| **Server Hostname** | `jenkins` |
+| **SSH User** | `jenkins` |
+| **Jenkins URL** | `http://localhost:8080` |
+| **Jenkins Auth** | `admin` / `Adm!n321` |
+| **CLI Tool** | `/tmp/jenkins-cli.jar` |
+
+---
+
+## Implementation Steps
+
+### 1. Download `jenkins-cli.jar` & Verify Existing Jobs
+
+```bash
+wget -q http://localhost:8080/jnlpJars/jenkins-cli.jar -O /tmp/jenkins-cli.jar
+java -jar /tmp/jenkins-cli.jar -s http://localhost:8080 -auth 'admin:Adm!n321' list-jobs
+Troubleshooting Note: Passing -auth admin:Adm!n321 unquoted triggers -bash: !n321: event not found due to Bash history expansion on !. Wrapping the credentials in single quotes ('admin:Adm!n321') resolves this.
+
+2. Create nautilus-test-job XML Manifest & Import
+Bash
+cat << 'EOF' > /tmp/nautilus-test-job.xml
+<?xml version='1.1' encoding='UTF-8'?>
+<project>
+  <description></description>
+  <keepDependencies>false</keepDependencies>
+  <properties/>
+  <scm class="hudson.scm.NullSCM"/>
+  <canRoam>true</canRoam>
+  <disabled>false</disabled>
+  <blockBuildWhenDownstreamBuilding>false</blockBuildWhenDownstreamBuilding>
+  <blockBuildWhenUpstreamBuilding>false</blockBuildWhenUpstreamBuilding>
+  <triggers>
+    <hudson.triggers.TimerTrigger>
+      <spec>* * * * *</spec>
+    </hudson.triggers.TimerTrigger>
+  </triggers>
+  <concurrentBuild>false</concurrentBuild>
+  <builders>
+    <hudson.tasks.Shell>
+      <command>echo "hello world!!"</command>
+    </hudson.tasks.Shell>
+  </builders>
+  <publishers/>
+  <buildWrappers/>
+</project>
+EOF
+
+java -jar /tmp/jenkins-cli.jar -s http://localhost:8080 -auth 'admin:Adm!n321' create-job nautilus-test-job < /tmp/nautilus-test-job.xml
+3. Create nautilus-crons Global List View XML & Import
+Bash
+cat << 'EOF' > /tmp/nautilus-crons.xml
+<?xml version="1.1" encoding="UTF-8"?>
+<hudson.model.ListView>
+  <name>nautilus-crons</name>
+  <filterExecutors>false</filterExecutors>
+  <filterQueue>false</filterQueue>
+  <properties class="hudson.model.View$PropertyList"/>
+  <jobNames>
+    <comparator class="java.lang.String$CaseInsensitiveComparator"/>
+    <string>nautilus-cron-job</string>
+    <string>nautilus-test-job</string>
+  </jobNames>
+  <jobFilters/>
+  <columns>
+    <hudson.views.StatusColumn/>
+    <hudson.views.WeatherColumn/>
+    <hudson.views.JobColumn/>
+    <hudson.views.LastSuccessColumn/>
+    <hudson.views.LastFailureColumn/>
+    <hudson.views.LastDurationColumn/>
+    <hudson.views.BuildButtonColumn/>
+  </columns>
+  <recurse>false</recurse>
+</hudson.model.ListView>
+EOF
+
+java -jar /tmp/jenkins-cli.jar -s http://localhost:8080 -auth 'admin:Adm!n321' create-view nautilus-crons < /tmp/nautilus-crons.xml
+4. Trigger Build & Verify View Contents
+Bash
+java -jar /tmp/jenkins-cli.jar -s http://localhost:8080 -auth 'admin:Adm!n321' build nautilus-test-job -s -v
+java -jar /tmp/jenkins-cli.jar -s http://localhost:8080 -auth 'admin:Adm!n321' list-jobs nautilus-crons
+Terminal Execution Previews
+Initial Connection & Troubleshooting
+Plaintext
+jenkins@jenkins:~$ wget -q http://localhost:8080/jnlpJars/jenkins-cli.jar -O /tmp/jenkins-cli.jar
+jenkins@jenkins:~$ java -jar /tmp/jenkins-cli.jar -s http://localhost:8080 -auth admin:Adm!n321 list-jobs
+-bash: !n321: event not found
+jenkins@jenkins:~$ java -jar /tmp/jenkins-cli.jar -s http://localhost:8080 -auth 'admin:Adm!n321' list-jobs
+nautilus-cron-job
+Build Execution & View Verification
+Plaintext
+jenkins@jenkins:~$ java -jar /tmp/jenkins-cli.jar -s http://localhost:8080 -auth 'admin:Adm!n321' build nautilus-test-job -s -v
+Started nautilus-test-job #1
+Started from command line by admin
+Running as SYSTEM
+Building in workspace /var/lib/jenkins/workspace/nautilus-test-job
+[nautilus-test-job] $ /bin/sh -xe /tmp/jenkins14707214869399164516.sh
++ echo hello world!!
+hello world!!
+Finished: SUCCESS
+Completed nautilus-test-job #1 : SUCCESS
+
+jenkins@jenkins:~$ java -jar /tmp/jenkins-cli.jar -s http://localhost:8080 -auth 'admin:Adm!n321' list-jobs nautilus-crons
+nautilus-cron-job
+nautilus-test-job
