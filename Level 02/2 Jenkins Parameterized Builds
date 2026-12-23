@@ -1,0 +1,129 @@
+# Jenkins Task: Parameterized Build Job (`parameterized-job`)
+
+## Overview
+Created, configured, and verified a parameterized Freestyle job in Jenkins named **`parameterized-job`** to demonstrate basic parameterized build functionality. The job accepts a string parameter and a choice parameter, echoes both values during execution via a shell build step, and was triggered via the Jenkins CLI with `env=Staging`.
+
+## Requirements
+- **Job Name:** `parameterized-job`
+- **String Parameter:** `Stage` (Default value: `Build`)
+- **Choice Parameter:** `env` (Choices: `Development`, `Staging`, `Production`)
+- **Build Step:** Execute shell command echoing both parameter values
+- **Verification Build:** Run at least once with `env=Staging` and confirm `SUCCESS`
+
+## Environment Details
+| Component | Hostname | User | Notes |
+|---|---|---|---|
+| Jump Host | `jump-host` | `thor` | Initial SSH entry point |
+| Jenkins Server | `jenkins` | `jenkins` | Ubuntu 24.04.4 LTS, Jenkins on port `8080` |
+| Jenkins Web UI | — | `admin` | Used for UI inspection and CLI auth |
+
+---
+
+## Implementation (Jenkins CLI)
+
+### 1. Connect to the Jenkins Server
+```bash
+ssh jenkins@jenkins
+2. Download jenkins-cli.jar
+Bash
+curl -O http://localhost:8080/jnlpJars/jenkins-cli.jar
+ls -l jenkins-cli.jar
+3. Define Job Configuration (config.xml)
+Created the Freestyle job manifest with both StringParameterDefinition (Stage) and ChoiceParameterDefinition (env), plus a shell builder that prints both variables.
+
+Bash
+cat << 'EOF' > config.xml
+<?xml version='1.1' encoding='UTF-8'?>
+<project>
+  <description>Parameterized job for testing Stage and env parameters</description>
+  <keepDependencies>false</keepDependencies>
+  <properties>
+    <hudson.model.ParametersDefinitionProperty>
+      <parameterDefinitions>
+        <hudson.model.StringParameterDefinition>
+          <name>Stage</name>
+          <description></description>
+          <defaultValue>Build</defaultValue>
+          <trim>false</trim>
+        </hudson.model.StringParameterDefinition>
+        <hudson.model.ChoiceParameterDefinition>
+          <name>env</name>
+          <description></description>
+          <choices class="java.util.Arrays$ArrayList">
+            <a class="string-array">
+              <string>Development</string>
+              <string>Staging</string>
+              <string>Production</string>
+            </a>
+          </choices>
+        </hudson.model.ChoiceParameterDefinition>
+      </parameterDefinitions>
+    </hudson.model.ParametersDefinitionProperty>
+  </properties>
+  <scm class="hudson.scm.NullSCM"/>
+  <canRoam>true</canRoam>
+  <disabled>false</disabled>
+  <blockBuildWhenDownstreamBuilding>false</blockBuildWhenDownstreamBuilding>
+  <blockBuildWhenUpstreamBuilding>false</blockBuildWhenUpstreamBuilding>
+  <triggers/>
+  <concurrentBuild>false</concurrentBuild>
+  <builders>
+    <hudson.tasks.Shell>
+      <command>echo "Stage: $Stage"
+echo "env: $env"</command>
+    </hudson.tasks.Shell>
+  </builders>
+  <publishers/>
+  <buildWrappers/>
+</project>
+EOF
+4. Create the Job & Verify Registration
+Bash
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' create-job parameterized-job < config.xml
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' list-jobs
+5. Trigger Build #1 with env=Staging
+Bash
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' build parameterized-job -p Stage=Build -p env=Staging -s -v
+Verification & Terminal Previews
+CLI Jar Download & Config Validation
+Plaintext
+jenkins@jenkins:~$ curl -O http://localhost:8080/jnlpJars/jenkins-cli.jar
+  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
+                                 Dload  Upload   Total   Spent    Left  Speed
+100 11.1M  100 11.1M    0     0  28.8M      0 --:--:-- --:--:-- --:--:-- 28.9M
+jenkins@jenkins:~$ ls -l jenkins-cli.jar
+-rw-rw-r-- 1 jenkins jenkins 11733207 Dec 23 05:11 jenkins-cli.jar
+
+jenkins@jenkins:~$ cat config.xml | grep -E "Stage|Build|Staging"
+  <description>Parameterized job for testing Stage and env parameters</description>
+          <name>Stage</name>
+          <defaultValue>Build</defaultValue>
+              <string>Staging</string>
+  <blockBuildWhenDownstreamBuilding>false</blockBuildWhenDownstreamBuilding>
+  <blockBuildWhenUpstreamBuilding>false</blockBuildWhenUpstreamBuilding>
+  <concurrentBuild>false</concurrentBuild>
+      <command>echo "Stage: $Stage"
+Job Creation & Build Execution Output
+Plaintext
+jenkins@jenkins:~$ java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' create-job parameterized-job < config.xml
+jenkins@jenkins:~$ java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' list-jobs
+parameterized-job
+
+jenkins@jenkins:~$ java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' build parameterized-job -p Stage=Build -p env=Staging -s -v
+Started parameterized-job #1
+Started from command line by admin
+Running as SYSTEM
+Building in workspace /var/lib/jenkins/workspace/parameterized-job
+[parameterized-job] $ /bin/sh -xe /tmp/jenkins9902822841303391999.sh
++ echo Stage: Build
+Stage: Build
++ echo env: Staging
+env: Staging
+Finished: SUCCESS
+Completed parameterized-job #1 : SUCCESS
+Outcome
+Job parameterized-job registered cleanly in Jenkins.
+
+Build #1 executed with Stage=Build and env=Staging.
+
+Console output confirmed both parameter values were passed and echoed successfully (Finished: SUCCESS).
