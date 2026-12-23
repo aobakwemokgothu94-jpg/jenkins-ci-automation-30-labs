@@ -1,0 +1,121 @@
+# Jenkins Task: Automated Apache Log Collection Job (`copy-logs`)
+
+## Overview
+Configured and verified a scheduled Freestyle job in Jenkins named **`copy-logs`** that periodically collects Apache access and error logs (`access_log` and `error_log`) from **App Server 2 (`stapp02`)** and transfers them to **Storage Server (`ststor01`)** under `/usr/src/data/`. The job is scheduled to run every 8 minutes using the cron expression `*/8 * * * *`.
+
+## Requirements
+- **Job Name:** `copy-logs`
+- **Schedule (Cron):** `*/8 * * * *` (every 8 minutes)
+- **Source Logs:** `/var/log/httpd/access_log` and `/var/log/httpd/error_log` on `stapp02` (`steve` / `Am3ric@`)
+- **Destination:** `ststor01:/usr/src/data/` (`natasha` / `Bl@kW`)
+- **Verification:** Run at least one build and confirm both log files are present in `/usr/src/data/`
+
+## Environment Details
+| Service / Server | Hostname | User | Notes |
+|---|---|---|---|
+| Jump Host | `jump-host` | `thor` | Initial SSH entry point |
+| Jenkins Server | `jenkins` | `jenkins` | Ubuntu 24.04.4 LTS, Jenkins on port `8080` |
+| Jenkins Web UI | — | `admin` | Used for UI inspection and CLI auth |
+| App Server 2 | `stapp02` | `steve` | Apache logs: `/var/log/httpd/access_log`, `/var/log/httpd/error_log` |
+| Storage Server | `ststor01` | `natasha` | Destination: `/usr/src/data/` |
+
+---
+
+## Implementation (Jenkins CLI)
+
+### 1. Connect to the Jenkins Server
+```bash
+ssh jenkins@jenkins
+2. Download jenkins-cli.jar & Verify sshpass
+Bash
+curl -O http://localhost:8080/jnlpJars/jenkins-cli.jar
+which sshpass
+3. Prepare /usr/src/data on ststor01
+Bash
+sshpass -p 'Bl@kW' ssh -o StrictHostKeyChecking=no natasha@ststor01 "echo 'Bl@kW' | sudo -S mkdir -p /usr/src/data && echo 'Bl@kW' | sudo -S chown natasha:natasha /usr/src/data && ls -ld /usr/src/data"
+4. Define Job Configuration (copy-logs.xml)
+Bash
+cat << 'EOF' > copy-logs.xml
+<?xml version='1.1' encoding='UTF-8'?>
+<project>
+  <description>Periodically copy Apache access_log and error_log from stapp02 to ststor01</description>
+  <keepDependencies>false</keepDependencies>
+  <properties/>
+  <scm class="hudson.scm.NullSCM"/>
+  <canRoam>true</canRoam>
+  <disabled>false</disabled>
+  <blockBuildWhenDownstreamBuilding>false</blockBuildWhenDownstreamBuilding>
+  <blockBuildWhenUpstreamBuilding>false</blockBuildWhenUpstreamBuilding>
+  <triggers>
+    <hudson.triggers.TimerTrigger>
+      <spec>*/8 * * * *</spec>
+    </hudson.triggers.TimerTrigger>
+  </triggers>
+  <concurrentBuild>false</concurrentBuild>
+  <builders>
+    <hudson.tasks.Shell>
+      <command>sshpass -p 'Am3ric@' scp -o StrictHostKeyChecking=no steve@stapp02:/var/log/httpd/access_log .
+sshpass -p 'Am3ric@' scp -o StrictHostKeyChecking=no steve@stapp02:/var/log/httpd/error_log .
+sshpass -p 'Bl@kW' scp -o StrictHostKeyChecking=no access_log error_log natasha@ststor01:/usr/src/data/</command>
+    </hudson.tasks.Shell>
+  </builders>
+  <publishers/>
+  <buildWrappers/>
+</project>
+EOF
+5. Create / Update the Job & Run Verification Build
+Bash
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' create-job copy-logs < copy-logs.xml
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' update-job copy-logs < copy-logs.xml
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' build copy-logs -s -v
+6. Verify Copied Logs on ststor01
+Bash
+sshpass -p 'Bl@kW' ssh -o StrictHostKeyChecking=no natasha@ststor01 "ls -lh /usr/src/data/"
+Troubleshooting
+Builds #1 and #2 Failed
+Missing destination directory: /usr/src/data did not exist on ststor01.
+
+Multi-source remote scp failure: Fetching both access_log and error_log from stapp02 in a single scp command failed in the build step.
+
+Resolution:
+
+Created /usr/src/data on ststor01 and assigned ownership to natasha:natasha.
+
+Split the remote fetches from stapp02 into two separate scp commands inside copy-logs.xml, applied the manifest with update-job, and re-ran the build.
+
+Verification & Terminal Previews
+Source & Destination Checks (Initial Failure State)
+Plaintext
+jenkins@jenkins:~$ sshpass -p 'Am3ric@' ssh -o StrictHostKeyChecking=no steve@stapp02 "ls -la /var/log/httpd/access_log /var/log/httpd/error_log"
+sshpass -p 'Bl@kW' ssh -o StrictHostKeyChecking=no natasha@ststor01 "ls -ld /usr/src/data"
+Warning: Permanently added 'stapp02' (ED25519) to the list of known hosts.
+-rw-r--r-- 1 root root  41 Dec 23 05:46 /var/log/httpd/access_log
+-rw-r--r-- 1 root root 732 Dec 23 05:46 /var/log/httpd/error_log
+Warning: Permanently added 'ststor01' (ED25519) to the list of known hosts.
+ls: cannot access '/usr/src/data': No such file or directory
+Directory Creation & Build #4 Success Preview
+Plaintext
+jenkins@jenkins:~$ sshpass -p 'Bl@kW' ssh -o StrictHostKeyChecking=no natasha@ststor01 "echo 'Bl@kW' | sudo -S mkdir -p /usr/src/data && echo 'Bl@kW' | sudo -S chown natasha:natasha /usr/src/data && ls -ld /usr/src/data"
+drwxr-xr-x 2 natasha natasha 4096 Dec 23 06:02 /usr/src/data
+jenkins@jenkins:~$ java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' update-job copy-logs < copy-logs.xml
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' build copy-logs -s -v
+sshpass -p 'Bl@kW' ssh -o StrictHostKeyChecking=no natasha@ststor01 "ls -lh /usr/src/data/"
+Started copy-logs #4
+Started from command line by admin
+Running as SYSTEM
+Building in workspace /var/lib/jenkins/workspace/copy-logs
+[copy-logs] $ /bin/sh -xe /tmp/jenkins4331190760035352035.sh
++ sshpass -p Am3ric@ scp -o StrictHostKeyChecking=no steve@stapp02:/var/log/httpd/access_log .
++ sshpass -p Am3ric@ scp -o StrictHostKeyChecking=no steve@stapp02:/var/log/httpd/error_log .
++ sshpass -p Bl@kW scp -o StrictHostKeyChecking=no access_log error_log natasha@ststor01:/usr/src/data/
+Finished: SUCCESS
+Completed copy-logs #4 : SUCCESS
+total 8.0K
+-rw-r--r-- 1 natasha natasha  41 Dec 23 06:02 access_log
+-rw-r--r-- 1 natasha natasha 732 Dec 23 06:02 error_log
+Outcome
+Job copy-logs created and scheduled with cron expression */8 * * * *.
+
+/usr/src/data provisioned on ststor01 with natasha:natasha ownership.
+
+Build #4 copied access_log (41 bytes) and error_log (732 bytes) from stapp02:/var/log/httpd/ to ststor01:/usr/src/data/ (Finished: SUCCESS).
