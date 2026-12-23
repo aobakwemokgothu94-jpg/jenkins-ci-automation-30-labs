@@ -1,0 +1,113 @@
+# Jenkins Task: Automated Database Backup Job (`database-backup`)
+
+## Overview
+Configured and verified a scheduled Freestyle job in Jenkins named **`database-backup`** that automates backups of the `kodekloud_db01` MySQL database from **App Server 1 (`stapp01`)** and transfers the timestamped SQL dump (`db_$(date +%F).sql`) to **Storage Server (`ststor01`)** under `/home/natasha/db_backups`. The job is scheduled to run every 10 minutes using the cron expression `*/10 * * * *`.
+
+## Requirements
+- **Job Name:** `database-backup`
+- **Source Database:** `kodekloud_db01` on `stapp01` (`kodekloud_roy` / `asdfgdsd`)
+- **Dump Filename Format:** `db_$(date +%F).sql`
+- **Backup Destination:** `ststor01:/home/natasha/db_backups`
+- **Schedule (Cron):** `*/10 * * * *`
+
+## Environment Details
+| Service / Server | Hostname | User | Notes |
+|---|---|---|---|
+| Jump Host | `jump-host` | `thor` | Initial SSH entry point |
+| Jenkins Server | `jenkins` | `jenkins` | Ubuntu 24.04.4 LTS, Jenkins on port `8080` |
+| Jenkins Web UI | — | `admin` | Used for UI inspection and CLI auth |
+| App Server 1 | `stapp01` | `tony` | Hosts `kodekloud_db01` database (`/usr/bin/mysqldump`) |
+| Storage Server | `ststor01` | `natasha` | Backup target: `/home/natasha/db_backups` |
+
+---
+
+## Implementation (Jenkins CLI)
+
+### 1. Connect to the Jenkins Server
+```bash
+ssh jenkins@jenkins
+2. Download jenkins-cli.jar & Verify sshpass
+Bash
+curl -O http://localhost:8080/jnlpJars/jenkins-cli.jar
+which sshpass
+3. Verify Remote Backup Directory & mysqldump
+Bash
+sshpass -p 'Bl@kW' ssh -o StrictHostKeyChecking=no natasha@ststor01 "mkdir -p /home/natasha/db_backups && ls -ld /home/natasha/db_backups"
+sshpass -p 'Ir0nM@n' ssh -o StrictHostKeyChecking=no tony@stapp01 "which mysqldump"
+4. Define Job Configuration (database-backup.xml)
+Created the Freestyle job manifest with the */10 * * * * TimerTrigger schedule and a shell build step that executes mysqldump remotely on stapp01 and copies the dump file to ststor01.
+
+Bash
+cat << 'EOF' > database-backup.xml
+<?xml version='1.1' encoding='UTF-8'?>
+<project>
+  <description>Automated backup of kodekloud_db01 from stapp01 to ststor01</description>
+  <keepDependencies>false</keepDependencies>
+  <properties/>
+  <scm class="hudson.scm.NullSCM"/>
+  <canRoam>true</canRoam>
+  <disabled>false</disabled>
+  <blockBuildWhenDownstreamBuilding>false</blockBuildWhenDownstreamBuilding>
+  <blockBuildWhenUpstreamBuilding>false</blockBuildWhenUpstreamBuilding>
+  <triggers>
+    <hudson.triggers.TimerTrigger>
+      <spec>*/10 * * * *</spec>
+    </hudson.triggers.TimerTrigger>
+  </triggers>
+  <concurrentBuild>false</concurrentBuild>
+  <builders>
+    <hudson.tasks.Shell>
+      <command>BACKUP_FILE="db_$(date +%F).sql"
+sshpass -p 'Ir0nM@n' ssh -o StrictHostKeyChecking=no tony@stapp01 "mysqldump -u kodekloud_roy -p'asdfgdsd' kodekloud_db01" &gt; "$BACKUP_FILE"
+sshpass -p 'Bl@kW' scp -o StrictHostKeyChecking=no "$BACKUP_FILE" natasha@ststor01:/home/natasha/db_backups/</command>
+    </hudson.tasks.Shell>
+  </builders>
+  <publishers/>
+  <buildWrappers/>
+</project>
+EOF
+5. Create the Job & Run Verification Build #1
+Bash
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' create-job database-backup < database-backup.xml
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' list-jobs
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' build database-backup -s -v
+6. Verify the Backup File on ststor01
+Bash
+sshpass -p 'Bl@kW' ssh -o StrictHostKeyChecking=no natasha@ststor01 "ls -lh /home/natasha/db_backups/"
+Verification & Terminal Previews
+Remote Prerequisite Checks
+Plaintext
+jenkins@jenkins:~$ sshpass -p 'Bl@kW' ssh -o StrictHostKeyChecking=no natasha@ststor01 "mkdir -p /home/natasha/db_backups && ls -ld /home/natasha/db_backups"
+sshpass -p 'Ir0nM@n' ssh -o StrictHostKeyChecking=no tony@stapp01 "which mysqldump"
+Warning: Permanently added 'ststor01' (ED25519) to the list of known hosts.
+drwxr-xr-x 2 natasha natasha 4096 Dec 23 05:38 /home/natasha/db_backups
+Warning: Permanently added 'stapp01' (ED25519) to the list of known hosts.
+/usr/bin/mysqldump
+Job Creation & Build #1 Execution Output
+Plaintext
+jenkins@jenkins:~$ java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' create-job database-backup < database-backup.xml
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' list-jobs
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' build database-backup -s -v
+database-backup
+Started database-backup #1
+Started from command line by admin
+Running as SYSTEM
+Building in workspace /var/lib/jenkins/workspace/database-backup
+[database-backup] $ /bin/sh -xe /tmp/jenkins10776426559204565094.sh
++ date +%F
++ BACKUP_FILE=db_2026-12-23.sql
++ sshpass -p Ir0nM@n ssh -o StrictHostKeyChecking=no tony@stapp01 mysqldump -u kodekloud_roy -p'asdfgdsd' kodekloud_db01
++ sshpass -p Bl@kW scp -o StrictHostKeyChecking=no db_2026-12-23.sql natasha@ststor01:/home/natasha/db_backups/
+Finished: SUCCESS
+Completed database-backup #1 : SUCCESS
+Backup File Verification on ststor01
+Plaintext
+jenkins@jenkins:~$ sshpass -p 'Bl@kW' ssh -o StrictHostKeyChecking=no natasha@ststor01 "ls -lh /home/natasha/db_backups/"
+total 4.0K
+-rw-r--r-- 1 natasha natasha 1.3K Dec 23 05:40 db_2026-12-23.sql
+Outcome
+Job database-backup created and scheduled with cron expression */10 * * * *.
+
+Build #1 dumped kodekloud_db01 from stapp01 into db_2026-12-23.sql and transferred it to ststor01:/home/natasha/db_backups/.
+
+Verified db_2026-12-23.sql (1.3K) exists on ststor01 (Finished: SUCCESS).
