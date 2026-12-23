@@ -1,0 +1,189 @@
+# Jenkins Task: Multi-Branch Deployment Job (`app-job`)
+
+## Overview
+Configured a parameterized Freestyle job in Jenkins named **`app-job`** that allows developers to deploy specific feature branches (`version1`, `version2`, or `version3`) from a Gitea repository (`web_app`) to **App Server 1 (`stapp01`)** under `/var/www/html`. Each build dynamically checks out the selected branch into a dedicated custom workspace directly under `/var/lib/jenkins/<Branch>`.
+
+## Requirements
+- **Job Name:** `app-job`
+- **Choice Parameter:** `Branch` with choices:
+  - `version1`
+  - `version2`
+  - `version3`
+- **Source Code Management:** Gitea repository `web_app` (`http://gitea:3000/sarah/web_app.git`), fetching the branch passed via `Branch` (`*/${Branch}`)
+- **Custom Workspace:** `/var/lib/jenkins/${Branch}` (e.g., `/var/lib/jenkins/version1`)
+- **Deployment Target:** App Server 1 (`stapp01`) under `/var/www/html`
+
+## Environment Details
+| Service / Server | Hostname | User | Notes |
+|---|---|---|---|
+| Jump Host | `jump-host` | `thor` | Initial SSH entry point |
+| Jenkins Server | `jenkins` | `jenkins` | Ubuntu 24.04.4 LTS, Jenkins on port `8080` |
+| Jenkins Web UI | — | `admin` | Used for UI inspection and CLI auth |
+| Gitea Server | `gitea` | `sarah` | Repo: `web_app` on port `3000` |
+| App Server 1 | `stapp01` | `tony` | Web root: `/var/www/html/` |
+
+---
+
+## Implementation (Jenkins CLI)
+
+### 1. Connect to the Jenkins Server
+```bash
+ssh jenkins@jenkins
+2. Download jenkins-cli.jar
+Bash
+curl -O http://localhost:8080/jnlpJars/jenkins-cli.jar
+ls -l jenkins-cli.jar
+3. Verify Gitea Repository & Available Tools
+Bash
+git ls-remote http://sarah:Sarah_pass123@gitea:3000/sarah/web_app.git
+which sshpass
+4. Define Job Configuration (app-job.xml)
+Bash
+cat << 'EOF' > app-job.xml
+<?xml version='1.1' encoding='UTF-8'?>
+<project>
+  <description>Deploy selected branch from Gitea web_app to stapp01</description>
+  <keepDependencies>false</keepDependencies>
+  <properties>
+    <hudson.model.ParametersDefinitionProperty>
+      <parameterDefinitions>
+        <hudson.model.ChoiceParameterDefinition>
+          <name>Branch</name>
+          <description>Select branch to deploy</description>
+          <choices class="java.util.Arrays$ArrayList">
+            <a class="string-array">
+              <string>version1</string>
+              <string>version2</string>
+              <string>version3</string>
+            </a>
+          </choices>
+        </hudson.model.ChoiceParameterDefinition>
+      </parameterDefinitions>
+    </hudson.model.ParametersDefinitionProperty>
+  </properties>
+  <scm class="hudson.plugins.git.GitSCM">
+    <configVersion>2</configVersion>
+    <userRemoteConfigs>
+      <hudson.plugins.git.UserRemoteConfig>
+        <url>http://sarah:Sarah_pass123@gitea:3000/sarah/web_app.git</url>
+      </hudson.plugins.git.UserRemoteConfig>
+    </userRemoteConfigs>
+    <branches>
+      <hudson.plugins.git.BranchSpec>
+        <name>*/${Branch}</name>
+      </hudson.plugins.git.BranchSpec>
+    </branches>
+    <doGenerateSubmoduleConfigurations>false</doGenerateSubmoduleConfigurations>
+    <submoduleCfg class="empty-list"/>
+    <extensions/>
+  </scm>
+  <canRoam>true</canRoam>
+  <disabled>false</disabled>
+  <blockBuildWhenDownstreamBuilding>false</blockBuildWhenDownstreamBuilding>
+  <blockBuildWhenUpstreamBuilding>false</blockBuildWhenUpstreamBuilding>
+  <triggers/>
+  <concurrentBuild>false</concurrentBuild>
+  <customWorkspace>/var/lib/jenkins/${Branch}</customWorkspace>
+  <builders>
+    <hudson.tasks.Shell>
+      <command>sshpass -p 'Ir0nM@n' scp -o StrictHostKeyChecking=no -r * tony@stapp01:/var/www/html/</command>
+    </hudson.tasks.Shell>
+  </builders>
+  <publishers/>
+  <buildWrappers/>
+</project>
+EOF
+5. Create the Job & Run Build #1
+Bash
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' create-job app-job < app-job.xml
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' list-jobs
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' build app-job -p Branch=version1 -s -v
+Troubleshooting
+Build #1 Failed: Empty Workspace / Missing Git Plugin
+On the first run, /var/lib/jenkins/version1 was created empty and scp failed with No such file or directory. Checking installed plugins showed the Git plugin was not installed, causing Jenkins to ignore the GitSCM block.
+
+Resolution:
+
+Installed the Git plugin and restarted Jenkins:
+
+Bash
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' install-plugin git -restart
+Verified the plugin loaded (git 5.11.1):
+
+Bash
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' list-plugins | grep -i '^git '
+Re-applied app-job.xml with update-job and re-ran the build:
+
+Bash
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' update-job app-job < app-job.xml
+java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' build app-job -p Branch=version1 -s -v
+Verification & Terminal Previews
+Repository & Plugin Checks
+Plaintext
+jenkins@jenkins:~$ git ls-remote http://sarah:Sarah_pass123@gitea:3000/sarah/web_app.git
+0aba3a669e8a4696515cd5acb5fd46979a3662db        HEAD
+0aba3a669e8a4696515cd5acb5fd46979a3662db        refs/heads/master
+dc1b5f61974531fd82ab9edb1fa3483bcdc270f5        refs/heads/version1
+c884dfc9a4fcddee2c17b9972411fb414068c710        refs/heads/version2
+8c87aa92b89c018053398d8d015a07e91c9fc7c5        refs/heads/version3
+
+jenkins@jenkins:~$ which sshpass
+/usr/bin/sshpass
+
+jenkins@jenkins:~$ java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' list-plugins | grep -i '^git '
+git                                Git plugin                                  5.11.1
+Build #1 Failure Preview (Before Git Plugin)
+Plaintext
+jenkins@jenkins:~$ java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' build app-job -p Branch=version1 -s -v
+Started app-job #1
+Started from command line by admin
+Running as SYSTEM
+Building in workspace /var/lib/jenkins/version1
+[version1] $ /bin/sh -xe /tmp/jenkins4476110755854008441.sh
++ sshpass -p Ir0nM@n scp -o StrictHostKeyChecking=no -r * tony@stapp01:/var/www/html/
+scp: stat local "*": No such file or directory
+Build step 'Execute shell' marked build as failure
+Finished: FAILURE
+Completed app-job #1 : FAILURE
+Build #2 Success Preview (After Git Plugin)
+Plaintext
+jenkins@jenkins:~$ java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' update-job app-job < app-job.xml
+jenkins@jenkins:~$ java -jar jenkins-cli.jar -s http://localhost:8080 -auth admin:'Adm!n321' build app-job -p Branch=version1 -s -v
+Started app-job #2
+Started from command line by admin
+Running as SYSTEM
+Building in workspace /var/lib/jenkins/version1
+The recommended git tool is: NONE
+No credentials specified
+Cloning the remote Git repository
+Cloning repository http://sarah:Sarah_pass123@gitea:3000/sarah/web_app.git
+ > git init /var/lib/jenkins/version1 # timeout=10
+Fetching upstream changes from http://sarah@gitea:3000/sarah/web_app.git
+ > git --version # timeout=10
+ > git --version # 'git version 2.43.0'
+ > git fetch --tags --force --progress -- http://sarah:Sarah_pass123@gitea:3000/sarah/web_app.git +refs/heads/*:refs/remotes/origin/* # timeout=10
+ > git config remote.origin.url http://sarah:Sarah_pass123@gitea:3000/sarah/web_app.git # timeout=10
+ > git config --add remote.origin.fetch +refs/heads/*:refs/remotes/origin/* # timeout=10
+Avoid second fetch
+ > git rev-parse refs/remotes/origin/version1^{commit} # timeout=10
+Checking out Revision dc1b5f61974531fd82ab9edb1fa3483bcdc270f5 (refs/remotes/origin/version1)
+ > git config core.sparsecheckout # timeout=10
+ > git checkout -f dc1b5f61974531fd82ab9edb1fa3483bcdc270f5 # timeout=10
+Commit message: "Added index.html file to branch version1"
+First time build. Skipping changelog.
+[version1] $ /bin/sh -xe /tmp/jenkins5776474427201178823.sh
++ sshpass -p Ir0nM@n scp -o StrictHostKeyChecking=no -r index.html tony@stapp01:/var/www/html/
+Warning: Permanently added 'stapp01' (ED25519) to the list of known hosts.
+Finished: SUCCESS
+Completed app-job #2 : SUCCESS
+Live Application Verification
+Accessing the deployed application via the App button confirmed the version1 branch content:
+
+Plaintext
+This is app version 1
+Outcome
+Job app-job created and configured with the Branch choice parameter (version1, version2, version3).
+
+Git plugin 5.11.1 installed and Jenkins restarted.
+
+Build #2 checked out origin/version1 into custom workspace /var/lib/jenkins/version1, deployed index.html to stapp01:/var/www/html/, and completed with SUCCESS.
