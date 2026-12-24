@@ -1,0 +1,141 @@
+# Jenkins SSH Build Agents Configuration (Stratos DC)
+
+## Task Overview
+Configured all three Stratos DC application servers (`stapp01`, `stapp02`, `stapp03`) as permanent SSH build agent (slave) nodes in Jenkins using `jenkins-cli.jar` and a Groovy automation script.
+
+### Node Specifications
+| Node Name | Hostname | Label | SSH User | Remote Root Directory | Status |
+|---|---|---|---|---|---|
+| `App_server_1` | `stapp01` | `stapp01` | `tony` | `/home/tony/jenkins` | Online |
+| `App_server_2` | `stapp02` | `stapp02` | `steve` | `/home/steve/jenkins` | Online |
+| `App_server_3` | `stapp03` | `stapp03` | `banner` | `/home/banner/jenkins` | Online |
+
+---
+
+## Step-by-Step Implementation
+
+### 1. Prepare Remote Root Directories & Verify Java 17
+From the Jump Host, created the required Jenkins root directories on each app server and verified Java 17+ was installed:
+
+```bash
+ssh tony@stapp01 "mkdir -p /home/tony/jenkins && java -version"
+ssh steve@stapp02 "mkdir -p /home/steve/jenkins && java -version"
+ssh banner@stapp03 "mkdir -p /home/banner/jenkins && java -version"
+2. Download jenkins-cli.jar & Install ssh-slaves Plugin
+Executed from stapp01 (which runs Java 17):
+
+Bash
+ssh tony@stapp01
+curl -sO http://jenkins:8080/jnlpJars/jenkins-cli.jar
+java -jar jenkins-cli.jar -s http://jenkins:8080 -auth 'admin:Adm!n321' install-plugin ssh-slaves -restart
+Verified Jenkins came back online after restart:
+
+Bash
+java -jar jenkins-cli.jar -s http://jenkins:8080 -auth 'admin:Adm!n321' who-am-i
+3. Register SSH Credentials & Agent Nodes via Groovy
+Created /tmp/add_nodes.groovy:
+
+Bash
+cat << 'EOF' > /tmp/add_nodes.groovy
+import jenkins.model.Jenkins
+import hudson.model.Node
+import hudson.slaves.DumbSlave
+import hudson.slaves.RetentionStrategy
+import hudson.plugins.sshslaves.SSHLauncher
+import hudson.plugins.sshslaves.verifiers.NonVerifyingKeyVerificationStrategy
+import com.cloudbees.plugins.credentials.SystemCredentialsProvider
+import com.cloudbees.plugins.credentials.CredentialsScope
+import com.cloudbees.plugins.credentials.domains.Domain
+import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl
+
+def jenkins = Jenkins.get()
+def credsStore = SystemCredentialsProvider.getInstance().getStore()
+
+def nodes = [
+    [name: "App_server_1", host: "stapp01", label: "stapp01", root: "/home/tony/jenkins",   user: "tony",   pass: "Ir0nM@n",  credId: "stapp01-tony"],
+    [name: "App_server_2", host: "stapp02", label: "stapp02", root: "/home/steve/jenkins",  user: "steve",  pass: "Am3ric@",  credId: "stapp02-steve"],
+    [name: "App_server_3", host: "stapp03", label: "stapp03", root: "/home/banner/jenkins", user: "banner", pass: "BigGr33n", credId: "stapp03-banner"]
+]
+
+nodes.each { n ->
+    def cred = new UsernamePasswordCredentialsImpl(
+        CredentialsScope.GLOBAL,
+        n.credId,
+        "SSH credentials for ${n.host}",
+        n.user,
+        n.pass
+    )
+    credsStore.addCredentials(Domain.global(), cred)
+
+    def existing = jenkins.getNode(n.name)
+    if (existing != null) {
+        jenkins.removeNode(existing)
+    }
+
+    def launcher = new SSHLauncher(
+        n.host,
+        22,
+        n.credId,
+        "", "", "", "",
+        60, 3, 15,
+        new NonVerifyingKeyVerificationStrategy()
+    )
+
+    def slave = new DumbSlave(
+        n.name,
+        n.root,
+        launcher
+    )
+    slave.setNodeDescription("SSH Agent for ${n.host}")
+    slave.setNumExecutors(1)
+    slave.setMode(Node.Mode.NORMAL)
+    slave.setLabelString(n.label)
+    slave.setRetentionStrategy(new RetentionStrategy.Always())
+
+    jenkins.addNode(slave)
+    println "Added node: ${n.name} (${n.host})"
+}
+
+jenkins.save()
+EOF
+Executed the Groovy script against the Jenkins controller:
+
+Bash
+java -jar jenkins-cli.jar -s http://jenkins:8080 -auth 'admin:Adm!n321' groovy = < /tmp/add_nodes.groovy
+4. Verify All Nodes Are Online
+Bash
+java -jar jenkins-cli.jar -s http://jenkins:8080 -auth 'admin:Adm!n321' groovy = << 'EOF'
+jenkins.model.Jenkins.get().nodes.each { node ->
+    def c = node.toComputer()
+    println "${node.nodeName} | Label: ${node.labelString} | Online: ${c?.isOnline()}"
+}
+EOF
+Terminal Execution Preview
+Plaintext
+[tony@stapp01 ~]$ curl -sO http://jenkins:8080/jnlpJars/jenkins-cli.jar
+[tony@stapp01 ~]$ java -jar jenkins-cli.jar -s http://jenkins:8080 -auth 'admin:Adm!n321' install-plugin ssh-slaves -restart
+Installing ssh-slaves from update center
+
+[tony@stapp01 ~]$ java -jar jenkins-cli.jar -s http://jenkins:8080 -auth 'admin:Adm!n321' who-am-i
+Authenticated as: admin
+Authorities:
+  authenticated
+
+[tony@stapp01 ~]$ java -jar jenkins-cli.jar -s http://jenkins:8080 -auth 'admin:Adm!n321' groovy = < /tmp/add_nodes.groovy
+Added node: App_server_1 (stapp01)
+Added node: App_server_2 (stapp02)
+Added node: App_server_3 (stapp03)
+
+[tony@stapp01 ~]$ java -jar jenkins-cli.jar -s http://jenkins:8080 -auth 'admin:Adm!n321' groovy = << 'EOF'
+jenkins.model.Jenkins.get().nodes.each { node ->
+    def c = node.toComputer()
+    println "${node.nodeName} | Label: ${node.labelString} \vert{} Online:${c?.isOnline()}"
+}
+EOF
+App_server_1 | Label: stapp01 | Online: true
+App_server_2 | Label: stapp02 | Online: true
+App_server_3 | Label: stapp03 | Online: true
+Troubleshooting Notes
+Bash history expansion (bash: !n321: event not found): The Jenkins admin password contains !. Wrapping -auth 'admin:Adm!n321' in single quotes prevents Bash from interpreting !.
+
+Java version mismatch on Jump Host (UnsupportedClassVersionError: class file version 61.0): The Jump Host defaulted to Java 11 (version 55.0), while jenkins-cli.jar requires Java 17 (version 61.0). Running the CLI from stapp01 resolved the error immediately since OpenJDK 17.0.20.1 is pre-installed there.
