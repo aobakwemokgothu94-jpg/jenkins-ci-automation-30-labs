@@ -1,0 +1,190 @@
+# Jenkins Project Security (Level 3 — Matrix Authorization Strategy)
+
+## Task Overview
+Configured project-based access control for the existing **`Packages`** Jenkins job at xFusionCorp Industries without altering any other job configurations. Enabled **Project-based Matrix Authorization Strategy** globally and assigned granular permissions to two new developers (`sam` and `rohan`) using the **Inherit permissions from parent ACL** inheritance strategy.
+
+- **Status:** Completed ✅
+- **Points / XP:** 800 XP | 80 Coins
+- **Method:** Automated via Jenkins REST API (`curl` + CSRF crumb + `/scriptText` Groovy endpoint)
+
+---
+
+## Credentials & Access
+
+| Role / User | Username | Password |
+|---|---|---|
+| Administrator | `admin` | `Adm!n321` |
+| Developer 1 | `sam` | `sam@pass12345` |
+| Developer 2 | `rohan` | `rohan@pass12345` |
+
+- **Jump Host to App Server 1:** `ssh tony@stapp01` (`Ir0nM@n`)
+- **Jenkins URL:** `http://jenkins:8080` (or the **Jenkins** button in the lab top bar)
+
+---
+
+## Required Permissions Matrix (`Packages` Job)
+
+- **Authorization Strategy:** `ProjectMatrixAuthorizationStrategy` (`admin` retains `Overall/Administer`)
+- **Inheritance Strategy:** `InheritParentStrategy` (*Inherit permissions from parent ACL*)
+
+| User | Job Permissions | Run Permissions | SCM Permissions |
+|---|---|---|---|
+| **`sam`** | `Build`, `Configure`, `Read` | — | — |
+| **`rohan`** | `Build`, `Cancel`, `Configure`, `Read` | `Update` | `Tag` |
+
+---
+
+## Step-by-Step Implementation
+
+### 1. Connect to `stapp01`
+```bash
+ssh tony@stapp01
+2. Fetch CSRF Crumb & Install matrix-auth Plugin
+Because stapp01 only had Java 11 installed (and jenkins-cli.jar required Java 17), plugin installation and Groovy execution were performed directly through the Jenkins REST API using curl.
+
+Bash
+CRUMB=$(curl -s -u 'admin:Adm!n321' -c /tmp/jenkins_cookies.txt \
+  'http://jenkins:8080/crumbIssuer/api/xml?xpath=concat(//crumbRequestField,":",//crumb)')
+
+curl -s -u 'admin:Adm!n321' -b /tmp/jenkins_cookies.txt -H "$CRUMB" \
+  -X POST 'http://jenkins:8080/pluginManager/installNecessaryPlugins' \
+  -H 'Content-Type: application/xml' \
+  --data '<jenkins><install plugin="matrix-auth@latest" /></jenkins>'
+Verify the crumb was retrieved:
+
+Bash
+echo "Crumb: $CRUMB"
+3. Trigger Safe Restart & Wait for HTTP 200
+Bash
+curl -s -u 'admin:Adm!n321' -b /tmp/jenkins_cookies.txt -H "$CRUMB" \
+  -X POST 'http://jenkins:8080/safeRestart'
+
+# Poll until Jenkins is back online
+curl -s -o /dev/null -w "%{http_code}\n" -u 'admin:Adm!n321' 'http://jenkins:8080/api/json'
+4. Refresh CSRF Crumb & Create Groovy Configuration Script
+Bash
+CRUMB=$(curl -s -u 'admin:Adm!n321' -c /tmp/jenkins_cookies.txt \
+  'http://jenkins:8080/crumbIssuer/api/xml?xpath=concat(//crumbRequestField,":",//crumb)')
+
+cat << 'EOF' > /tmp/set_packages_perms.groovy
+import jenkins.model.Jenkins
+import hudson.model.Item
+import hudson.model.Run
+import hudson.scm.SCM
+import hudson.security.AuthorizationMatrixProperty
+import hudson.security.ProjectMatrixAuthorizationStrategy
+import org.jenkinsci.plugins.matrixauth.AuthorizationType
+import org.jenkinsci.plugins.matrixauth.PermissionEntry
+import org.jenkinsci.plugins.matrixauth.inheritance.InheritParentStrategy
+
+def jenkins = Jenkins.get()
+
+// Enable Project-based Matrix Authorization Strategy globally (preserve admin)
+def strategy = jenkins.getAuthorizationStrategy()
+if (!(strategy instanceof ProjectMatrixAuthorizationStrategy)) {
+    strategy = new ProjectMatrixAuthorizationStrategy()
+    strategy.add(Jenkins.ADMINISTER, new PermissionEntry(AuthorizationType.USER, "admin"))
+    jenkins.setAuthorizationStrategy(strategy)
+    jenkins.save()
+    println "Enabled ProjectMatrixAuthorizationStrategy"
+}
+
+// Target ONLY the Packages job
+def job = jenkins.getItemByFullName("Packages")
+if (job == null) {
+    throw new IllegalStateException("Job 'Packages' not found!")
+}
+
+// Clear any existing matrix property on Packages for exact configuration
+def existingProp = job.getProperty(AuthorizationMatrixProperty.class)
+if (existingProp != null) {
+    job.removeProperty(existingProp)
+}
+
+// Set "Inherit permissions from parent ACL"
+def matrixProp = new AuthorizationMatrixProperty()
+matrixProp.setInheritanceStrategy(new InheritParentStrategy())
+
+// Grant sam permissions: Build, Configure, Read
+def samEntry = new PermissionEntry(AuthorizationType.USER, "sam")
+[Item.BUILD, Item.CONFIGURE, Item.READ].each { p ->
+    matrixProp.add(p, samEntry)
+}
+
+// Grant rohan permissions: Build, Cancel, Configure, Read, Update, Tag
+def rohanEntry = new PermissionEntry(AuthorizationType.USER, "rohan")
+[Item.BUILD, Item.CANCEL, Item.CONFIGURE, Item.READ, Run.UPDATE, SCM.TAG].each { p ->
+    matrixProp.add(p, rohanEntry)
+}
+
+job.addProperty(matrixProp)
+job.save()
+println "Updated permissions for job: Packages"
+EOF
+5. Execute the Groovy Script via /scriptText
+Bash
+curl -s -u 'admin:Adm!n321' -b /tmp/jenkins_cookies.txt -H "$CRUMB" \
+  --data-urlencode "script=$(cat /tmp/set_packages_perms.groovy)" \
+  'http://jenkins:8080/scriptText'
+6. Verify Permissions Configuration
+Bash
+curl -s -u 'admin:Adm!n321' -b /tmp/jenkins_cookies.txt -H "$CRUMB" \
+  --data-urlencode 'script=import hudson.security.AuthorizationMatrixProperty
+def job = jenkins.model.Jenkins.get().getItemByFullName("Packages")
+def prop = job.getProperty(AuthorizationMatrixProperty.class)
+println "Strategy: " + jenkins.model.Jenkins.get().getAuthorizationStrategy().getClass().getSimpleName()
+println "Inheritance: " + prop.getInheritanceStrategy().getClass().getSimpleName()
+prop.getGrantedPermissionEntries().each { perm, entries ->
+    println "${perm.id} -> ${entries.collect { it.sid }}"
+}' \
+  'http://jenkins:8080/scriptText'
+Terminal Execution Preview
+Plaintext
+[tony@stapp01 ~]$ echo "Crumb: $CRUMB"
+Crumb: Jenkins-Crumb:d8de291f724f5bd6ed7d5c24ee8e6cf5dbc91f3ba6e9bd9fc4dada6e1e190933
+
+[tony@stapp01 ~]$ curl -s -o /dev/null -w "%{http_code}\n" -u 'admin:Adm!n321' 'http://jenkins:8080/api/json'
+503
+[tony@stapp01 ~]$ curl -s -o /dev/null -w "%{http_code}\n" -u 'admin:Adm!n321' 'http://jenkins:8080/api/json'
+200
+
+[tony@stapp01 ~]$ curl -s -u 'admin:Adm!n321' -b /tmp/jenkins_cookies.txt -H "$CRUMB" \
+  --data-urlencode "script=$(cat /tmp/set_packages_perms.groovy)" \
+  'http://jenkins:8080/scriptText'
+Enabled ProjectMatrixAuthorizationStrategy
+Updated permissions for job: Packages
+
+[tony@stapp01 ~]$ curl -s -u 'admin:Adm!n321' -b /tmp/jenkins_cookies.txt -H "$CRUMB" \
+  --data-urlencode 'script=import hudson.security.AuthorizationMatrixProperty
+def job = jenkins.model.Jenkins.get().getItemByFullName("Packages")
+def prop = job.getProperty(AuthorizationMatrixProperty.class)
+println "Strategy: " + jenkins.model.Jenkins.get().getAuthorizationStrategy().getClass().getSimpleName()
+println "Inheritance: " + prop.getInheritanceStrategy().getClass().getSimpleName()
+prop.getGrantedPermissionEntries().each { perm, entries ->
+    println "${perm.id} ->${entries.collect { it.sid }}"
+}' \
+  'http://jenkins:8080/scriptText'
+Strategy: ProjectMatrixAuthorizationStrategy
+Inheritance: InheritParentStrategy
+hudson.model.Item.Cancel -> [rohan]
+hudson.model.Item.Read -> [rohan, sam]
+hudson.model.Item.Build -> [rohan, sam]
+hudson.scm.SCM.Tag -> [rohan]
+hudson.model.Run.Update -> [rohan]
+hudson.model.Item.Configure -> [rohan, sam]
+Troubleshooting Notes
+Java Version Mismatch on stapp01:
+
+Error: UnsupportedClassVersionError: hudson/cli/CLI has been compiled by a more recent version of the Java Runtime (class file version 61.0), this version of the Java Runtime only recognizes class file versions up to 55.0
+
+Root Cause: stapp01 only had java-11-openjdk installed in /usr/lib/jvm/, while jenkins-cli.jar required Java 17.
+
+Fix: Bypassed jenkins-cli.jar completely and automated plugin installation, restart, and Groovy configuration via the Jenkins REST API using curl, a CSRF crumb, and /scriptText.
+
+Bash History Expansion on ! in Password:
+
+Fix: Always wrap 'admin:Adm!n321' in single quotes so Bash passes ! literally instead of triggering history expansion.
+
+503 During Restart:
+
+Polling /api/json briefly returned 503 while Jenkins restarted to load matrix-auth, then transitioned to 200 once ready. Always refresh the CSRF crumb after a restart before running further POST requests.
