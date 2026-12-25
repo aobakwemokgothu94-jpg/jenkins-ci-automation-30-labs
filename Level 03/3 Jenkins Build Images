@@ -1,0 +1,110 @@
+# Jenkins Pipeline: Build and Push Nginx Container Image
+
+## Objective
+Automate building and pushing a Docker image from a Gitea repository (`sarah/web`) to a private Docker registry (`stregi01.stratos.xfusioncorp.com:5000/nginx:latest`) using a single-stage Jenkins pipeline running remotely on App Server 1 (`stapp01`).
+
+## Environment & Hosts
+| Component | Hostname | IP Address |
+|---|---|---|
+| Gitea | `gitea.stratos.xfusioncorp.com` | `10.244.29.198` |
+| Jenkins | `jenkins.stratos.xfusioncorp.com` | `10.244.49.33` |
+| App Server 1 | `stapp01.stratos.xfusioncorp.com` | `10.244.247.224` |
+| Docker Registry | `stregi01.stratos.xfusioncorp.com` | `10.244.195.212` |
+
+## Requirements
+- Jenkins pipeline job named **`nginx-container`**.
+- Exactly one stage named **`Build`** (case-sensitive).
+- Execute on **`stapp01`**: clone `sarah/web` from Gitea, build `stregi01.stratos.xfusioncorp.com:5000/nginx:latest`, and push it to the private registry.
+
+---
+
+## Implementation Steps (CLI Automation)
+
+### 1. Install Required Jenkins Plugins
+Installed `credentials`, `git`, `workflow-job`, `workflow-cps`, and `workflow-aggregator` via the Jenkins API, followed by a `safeRestart`:
+
+```bash
+CRUMB=$(curl -s -u 'admin:Adm!n321' -c /tmp/jenkins_cookies.txt \
+  'http://jenkins:8080/crumbIssuer/api/xml?xpath=concat(//crumbRequestField,":",//crumb)')
+
+curl -s -u 'admin:Adm!n321' -b /tmp/jenkins_cookies.txt -H "$CRUMB" \
+  -H "Content-Type: text/xml" \
+  -d '<jenkins>
+        <install plugin="workflow-job@latest" />
+        <install plugin="workflow-cps@latest" />
+        <install plugin="workflow-aggregator@latest" />
+        <install plugin="credentials@latest" />
+        <install plugin="git@latest" />
+      </jenkins>' \
+  'http://jenkins:8080/pluginManager/installNecessaryPlugins'
+
+curl -s -u 'admin:Adm!n321' -b /tmp/jenkins_cookies.txt -H "$CRUMB" \
+  -X POST 'http://jenkins:8080/safeRestart'
+2. Configure Credentials & Create nginx-container Pipeline
+Used /scriptText with /tmp/setup_nginx_pipeline.groovy to add the stapp01-tony SSH credential and create the nginx-container pipeline job pointing to http://gitea.stratos.xfusioncorp.com:3000/sarah/web.git.
+
+Output Preview:
+
+Plaintext
+Jenkins is back online.
+Added credential: stapp01-tony
+Created pipeline job: nginx-container
+Saved pipeline definition for: nginx-container
+3. Troubleshooting: Hostname Resolution Failure
+The initial build failed with exit code 128 because the clone URL used git.stratos.xfusioncorp.com instead of the actual /etc/hosts entry gitea.stratos.xfusioncorp.com:
+
+Plaintext
+Cloning into '/tmp/web'...
+fatal: unable to access '[http://git.stratos.xfusioncorp.com:3000/sarah/web.git/](http://git.stratos.xfusioncorp.com:3000/sarah/web.git/)': Could not resolve host: git.stratos.xfusioncorp.com
+ERROR: script returned exit code 128
+Finished: FAILURE
+Fix: Updated the hostname in the Groovy script and re-applied it to Jenkins:
+
+Bash
+sed -i 's/git\.stratos\.xfusioncorp\.com/[gitea.stratos.xfusioncorp.com/g](https://gitea.stratos.xfusioncorp.com/g)' /tmp/setup_nginx_pipeline.groovy
+4. Trigger Build & Verify Success
+Triggered the job via POST http://jenkins:8080/job/nginx-container/build (HTTP/1.1 201 Created) and inspected lastBuild/consoleText.
+
+Console Output Preview:
+
+Plaintext
+Started by user admin
+[Pipeline] Start of Pipeline
+[Pipeline] node
+Running on Jenkins in /var/lib/jenkins/workspace/nginx-container
+[Pipeline] {
+[Pipeline] stage
+[Pipeline] { (Build)
+[Pipeline] withCredentials
+Masking supported pattern matches of $SSH_PASS
+[Pipeline] {
+[Pipeline] sh
++ sshpass -p **** ssh -o StrictHostKeyChecking=no tony@stapp01
+  set -e
+  rm -rf /tmp/web
+  git clone [http://gitea.stratos.xfusioncorp.com:3000/sarah/web.git](http://gitea.stratos.xfusioncorp.com:3000/sarah/web.git) /tmp/web
+  cd /tmp/web
+  docker build -t [stregi01.stratos.xfusioncorp.com:5000/nginx:latest](https://stregi01.stratos.xfusioncorp.com:5000/nginx:latest) .
+  docker push [stregi01.stratos.xfusioncorp.com:5000/nginx:latest](https://stregi01.stratos.xfusioncorp.com:5000/nginx:latest)
+
+Cloning into '/tmp/web'...
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 109B done
+#4 [1/2] FROM docker.io/library/nginx:stable-alpine3.17-slim
+#6 [2/2] COPY index.html /usr/share/nginx/html/
+#7 naming to [stregi01.stratos.xfusioncorp.com:5000/nginx:latest](https://stregi01.stratos.xfusioncorp.com:5000/nginx:latest) 0.0s done
+The push refers to repository [[stregi01.stratos.xfusioncorp.com:5000/nginx](https://stregi01.stratos.xfusioncorp.com:5000/nginx)]
+latest: digest: sha256:f19a24a9cffc56eab636a6a21c4981153040a61c30592f47949a93b3b5d21862 size: 1775
+[Pipeline] End of Pipeline
+Finished: SUCCESS
+Verification
+Bash
+curl -s [http://stregi01.stratos.xfusioncorp.com:5000/v2/nginx/tags/list](http://stregi01.stratos.xfusioncorp.com:5000/v2/nginx/tags/list)
+Expected output:
+
+JSON
+
+Tree
+
+Code
+{"name":"nginx","tags":["latest"]}
